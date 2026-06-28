@@ -1,14 +1,10 @@
 import logfire
 from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_tavily import TavilySearch  # websearch
+from langchain_tavily import TavilySearch
+from langchain_openai import ChatOpenAI
 
 from .state import AgentState
 from .llms import groq_llm
-
-# setup model and websearch class
-# Module-level singletons — instantiated once, reused across all calls
-_groq   = groq_llm()
-_tavily = TavilySearch(max_results=4)
 
 
 # ── Prompts ───────────────────────────────────────────────────────────────
@@ -39,13 +35,13 @@ Do NOT change the content or add new information — only improve structure.
 Keep the same approximate length."""
 
 
-# ── Nodes ─────────────────────────────────────────────────────────────────
+# ── Nodes (take llm/tavily as explicit params) ────────────────────────────
 
-def planner(state: AgentState) -> dict:
+def planner(state: AgentState, llm: ChatOpenAI) -> dict:
     with logfire.span("planner",
                       question=state["question"],
                       session_id=state.get("session_id", "")):
-        response = _groq.invoke([
+        response = llm.invoke([
             SystemMessage(content=_PLANNER_PROMPT),
             HumanMessage(content=state["question"]),
         ])
@@ -63,11 +59,11 @@ def planner(state: AgentState) -> dict:
         }
 
 
-def explainer(state: AgentState) -> dict:
+def explainer(state: AgentState, llm: ChatOpenAI) -> dict:
     with logfire.span("explainer",
                       question=state["question"],
                       model="llama-3.3-70b-versatile"):
-        response = _groq.invoke([
+        response = llm.invoke([
             SystemMessage(content=_EXPLAINER_PROMPT),
             HumanMessage(content=state["question"]),
         ])
@@ -78,13 +74,13 @@ def explainer(state: AgentState) -> dict:
             "model_used": "groq/llama-3.3-70b-versatile",
             "node_path": state.get("node_path", []) + ["explainer"],
         }
-        
 
-def analyst(state: AgentState) -> dict:
+
+def analyst(state: AgentState, llm: ChatOpenAI) -> dict:
     with logfire.span("analyst",
                       question=state["question"],
                       model="llama-3.3-70b-versatile"):
-        response = _groq.invoke([
+        response = llm.invoke([
             SystemMessage(content=_ANALYST_PROMPT),
             HumanMessage(content=state["question"]),
         ])
@@ -97,11 +93,11 @@ def analyst(state: AgentState) -> dict:
         }
 
 
-def creator(state: AgentState) -> dict:
+def creator(state: AgentState, llm: ChatOpenAI) -> dict:
     with logfire.span("creator",
                       question=state["question"],
                       model="llama-3.3-70b-versatile"):
-        response = _groq.invoke([
+        response = llm.invoke([
             SystemMessage(content=_CREATOR_PROMPT),
             HumanMessage(content=state["question"]),
         ])
@@ -114,14 +110,13 @@ def creator(state: AgentState) -> dict:
         }
 
 
-def web_searcher(state: AgentState) -> dict:
+def web_searcher(state: AgentState, tavily: TavilySearch, llm: ChatOpenAI) -> dict:
     with logfire.span("web_searcher",
                       query=state["question"]):
 
         # Step 1 — Tavily search
         with logfire.span("tavily_search", query=state["question"]):
-            _raw = _tavily.invoke(state["question"])
-            # TavilySearch may return a list[dict] or a plain string
+            _raw = tavily.invoke(state["question"])
             if isinstance(_raw, list):
                 results = _raw
                 raw = "\n\n".join(
@@ -140,7 +135,7 @@ def web_searcher(state: AgentState) -> dict:
         # Step 2 — Groq synthesises the results
         with logfire.span("synthesize_results",
                           model="llama-3.3-70b-versatile"):
-            summary = _groq.invoke([
+            summary = llm.invoke([
                 SystemMessage(content=(
                     "Synthesize the search results into a clear, concise answer. "
                     "Include key facts and mention sources where relevant."
@@ -161,12 +156,11 @@ def web_searcher(state: AgentState) -> dict:
         }
 
 
-
-def formatter(state: AgentState) -> dict:
+def formatter(state: AgentState, llm: ChatOpenAI) -> dict:
     with logfire.span("formatter",
                       intent=state["intent"],
                       model="llama-3.3-70b-versatile"):
-        response = _groq.invoke([
+        response = llm.invoke([
             SystemMessage(content=_FORMATTER_PROMPT),
             HumanMessage(content=state["specialist_output"]),
         ])
@@ -182,3 +176,19 @@ def formatter(state: AgentState) -> dict:
             "model_used": model_tag,
             "node_path": state.get("node_path", []) + ["formatter"],
         }
+
+
+# ── Factory ───────────────────────────────────────────────────────────────
+
+def make_nodes(groq_key: str, tavily_key: str) -> dict:
+    """Return LangGraph-compatible node callables with keys baked in via closure."""
+    llm    = groq_llm(api_key=groq_key)
+    tavily = TavilySearch(max_results=4, tavily_api_key=tavily_key)
+    return {
+        "planner":      lambda state: planner(state, llm),
+        "explainer":    lambda state: explainer(state, llm),
+        "analyst":      lambda state: analyst(state, llm),
+        "creator":      lambda state: creator(state, llm),
+        "web_searcher": lambda state: web_searcher(state, tavily, llm),
+        "formatter":    lambda state: formatter(state, llm),
+    }

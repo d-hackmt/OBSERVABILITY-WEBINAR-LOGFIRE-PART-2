@@ -1,24 +1,25 @@
 from langgraph.graph import StateGraph, START, END
 
 from .state import AgentState
-from .nodes import planner, explainer, analyst, creator, web_searcher, formatter
+from .nodes import make_nodes
 
 
 def _route_intent(state: AgentState) -> str:
     return state["intent"]
 
 
+def build_graph(groq_key: str, tavily_key: str):
+    nodes = make_nodes(groq_key, tavily_key)
 
-def build_graph():
     g = StateGraph(AgentState)
 
     # Register nodes
-    g.add_node("planner",     planner)
-    g.add_node("explainer",   explainer)
-    g.add_node("analyst",     analyst)
-    g.add_node("creator",     creator)
-    g.add_node("web_searcher", web_searcher)
-    g.add_node("formatter",   formatter)
+    g.add_node("planner",      nodes["planner"])
+    g.add_node("explainer",    nodes["explainer"])
+    g.add_node("analyst",      nodes["analyst"])
+    g.add_node("creator",      nodes["creator"])
+    g.add_node("web_searcher", nodes["web_searcher"])
+    g.add_node("formatter",    nodes["formatter"])
 
     # Entry point
     g.add_edge(START, "planner")

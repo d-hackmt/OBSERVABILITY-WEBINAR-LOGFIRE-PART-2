@@ -1,15 +1,12 @@
-import os
 import logfire
 
-def setup_tracing()->None:
+def setup_tracing(token: str | None = None) -> None:
     """
     Configure Logfire once for the entire app.
+    If token is empty/None, tracing is skipped and the app runs without it.
     Call this exactly once — use st.cache_resource in Streamlit.
     """
-    logfire.configure(
-        token=os.getenv("LOGFIRE_TOKEN"),
-        service_name="multi-agent-sys"
-    )
-    # start automatic tracing
+    if not token:
+        return
+    logfire.configure(token=token, service_name="multi-agent-sys")
     logfire.instrument_openai()
-    
